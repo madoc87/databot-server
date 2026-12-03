@@ -11,8 +11,8 @@ RUN npm install
 # Copia todo o código para o container
 COPY . .
 
-# Expondo a porta (certifique-se de que seu server.js use a porta 5000 ou a porta definida em process.env.PORT)
-EXPOSE 5000
+# Expondo a porta (certifique-se de que seu server.js use a porta 5008 ou a porta definida em process.env.PORT)
+EXPOSE 5008
 
 # Comando para iniciar o servidor
 CMD ["node", "server.js"]

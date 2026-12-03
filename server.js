@@ -2,7 +2,7 @@ const express = require('express');
 const bodyParser = require('body-parser');
 const cors = require('cors');
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5008;
 
 // Configurações iniciais
 app.use(bodyParser.json());
@@ -11,7 +11,7 @@ app.use(bodyParser.json());
 const corsOptions = {
   origin: process.env.NODE_ENV === 'production'
     ? 'https://databot.rd1.app'
-    : 'http://localhost:3000', // supondo que o frontend local rode na porta 3000
+    : 'http://localhost:3008', // frontend local (npm start)
   optionsSuccessStatus: 200,
 };
 
@@ -26,6 +26,10 @@ app.use('/api/campanhas', campanhasRouter);
 // Rotas para vendas
 const vendasRouter = require('./routes/vendas');
 app.use('/api/vendas', vendasRouter);
+
+// Rotas de configurações da aplicação
+const configuracoesRouter = require('./routes/configuracoes');
+app.use('/api/configuracoes', configuracoesRouter);
 
 // Rota de teste
 app.get('/', (req, res) => {
