@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../config/database');
+const { verTodos } = require('../middleware/auth');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -10,7 +11,7 @@ const COLUNAS = `
   id, data_venda, status, cliente, telefone, dia, periodo, pagamento,
   endereco AS end, cpf, email, observacao, riscado, mensagem, lancado_em,
   antecipado, pagamento_validado, validado_em, comprovante_anexado, comprovante_em,
-  pa, sem_email, criado_em
+  pa, sem_email, criado_em, usuario
 `;
 
 const all = (sql, params = []) => new Promise((resolve, reject) =>
@@ -20,7 +21,10 @@ const get = (sql, params = []) => new Promise((resolve, reject) =>
 const run = (sql, params = []) => new Promise((resolve, reject) =>
   db.run(sql, params, function (err) { return err ? reject(err) : resolve(this); }));
 
-const buscarPorId = (id) => get(`SELECT ${COLUNAS} FROM Vendas WHERE id = ?`, [id]);
+// Busca uma venda que o usuário pode acessar (o administrador acessa todas)
+const buscarPorId = (id, req) => (req.admin
+  ? get(`SELECT ${COLUNAS} FROM Vendas WHERE id = ?`, [id])
+  : get(`SELECT ${COLUNAS} FROM Vendas WHERE id = ? AND usuario = ?`, [id, req.usuario]));
 
 const DATA_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const CPF_MASCARADO = /^\d{3}\.#{3}\.#{3}-\d{2}$/;
@@ -88,11 +92,17 @@ const prepararDados = (body, { parcial }) => {
   return { dados };
 };
 
-// Monta o WHERE a partir dos filtros: data, datas (lista separada por vírgula), de, ate, busca
-const montarFiltros = (query) => {
+// Monta o WHERE a partir dos filtros: data, datas (lista separada por vírgula), de, ate, busca.
+// Sempre limita às vendas do usuário logado, exceto para o administrador com ?todos=1.
+const montarFiltros = (req) => {
   const where = [];
   const params = [];
-  const { data, datas, de, ate, busca } = query;
+  const { data, datas, de, ate, busca } = req.query;
+
+  if (!verTodos(req)) {
+    where.push('usuario = ?');
+    params.push(req.usuario);
+  }
 
   if (data) {
     where.push('data_venda = ?');
@@ -141,7 +151,7 @@ const responderErro = (res, err, status = 500) => {
  */
 router.get('/', async (req, res) => {
   try {
-    const { where, params } = montarFiltros(req.query);
+    const { where, params } = montarFiltros(req);
 
     if (req.query.limit === undefined) {
       const ordem = req.query.data ? 'ORDER BY id' : 'ORDER BY data_venda DESC, id DESC';
@@ -165,8 +175,11 @@ router.get('/', async (req, res) => {
 // GET /api/vendas/datas -> datas que possuem vendas, com a quantidade (mais recentes primeiro)
 router.get('/datas', async (req, res) => {
   try {
+    const todos = verTodos(req);
     const rows = await all(
-      'SELECT data_venda, COUNT(*) AS total FROM Vendas GROUP BY data_venda ORDER BY data_venda DESC'
+      `SELECT data_venda, COUNT(*) AS total FROM Vendas ${todos ? '' : 'WHERE usuario = ?'}
+       GROUP BY data_venda ORDER BY data_venda DESC`,
+      todos ? [] : [req.usuario]
     );
     res.json(rows);
   } catch (err) {
@@ -184,13 +197,14 @@ router.post('/', async (req, res) => {
     dados.mensagem = dados.riscado ? dados.mensagem || null : null;
     dados.email = dados.email || '';
     dados.criado_em = new Date().toISOString();
+    dados.usuario = req.usuario;
 
     const colunas = Object.keys(dados);
     const result = await run(
       `INSERT INTO Vendas (${colunas.join(', ')}) VALUES (${colunas.map(() => '?').join(', ')})`,
       colunas.map((c) => dados[c])
     );
-    const venda = await buscarPorId(result.lastID);
+    const venda = await buscarPorId(result.lastID, req);
     res.status(201).json(venda);
   } catch (err) {
     responderErro(res, err);
@@ -204,7 +218,7 @@ router.put('/:id', async (req, res) => {
   if (erro) return res.status(400).json({ error: erro });
 
   try {
-    const atual = await buscarPorId(id);
+    const atual = await buscarPorId(id, req);
     if (!atual) return res.status(404).json({ error: 'Venda não encontrada.' });
 
     // Compatibilidade: frontend antigo marcava/desmarcava via PUT com riscado/mensagem
@@ -222,7 +236,7 @@ router.put('/:id', async (req, res) => {
         [...colunas.map((c) => dados[c]), id]
       );
     }
-    res.json(await buscarPorId(id));
+    res.json(await buscarPorId(id, req));
   } catch (err) {
     responderErro(res, err);
   }
@@ -247,7 +261,7 @@ router.patch('/:id/etapa', async (req, res) => {
   if (!def) return res.status(400).json({ error: 'Etapa inválida.' });
 
   try {
-    const atual = await buscarPorId(id);
+    const atual = await buscarPorId(id, req);
     if (!atual) return res.status(404).json({ error: 'Venda não encontrada.' });
 
     const marcado = bool(valor);
@@ -263,7 +277,7 @@ router.patch('/:id/etapa', async (req, res) => {
     }
 
     await run(`UPDATE Vendas SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
-    res.json(await buscarPorId(id));
+    res.json(await buscarPorId(id, req));
   } catch (err) {
     responderErro(res, err);
   }

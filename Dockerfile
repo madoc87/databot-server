@@ -1,18 +1,14 @@
-# Usando uma imagem leve do Node.js
-FROM node:20.11.0-alpine
+# Imagem leve do Node.js (versão LTS com suporte de segurança)
+FROM node:22-alpine
 
-# Define o diretório de trabalho
 WORKDIR /app
+ENV NODE_ENV=production
 
-# Copia o arquivo de dependências e instala as dependências
-COPY package.json . 
-RUN npm install
+# Instala exatamente as versões do package-lock.json
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
 
-# Copia todo o código para o container
 COPY . .
 
-# Expondo a porta (certifique-se de que seu server.js use a porta 5008 ou a porta definida em process.env.PORT)
 EXPOSE 5008
-
-# Comando para iniciar o servidor
 CMD ["node", "server.js"]

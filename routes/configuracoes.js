@@ -5,25 +5,38 @@ const db = require('../config/database');
 // Somente chaves conhecidas podem ser gravadas
 const CHAVES_PERMITIDAS = Object.keys(db.CONFIG_PADRAO);
 
-const lerConfiguracoes = () => new Promise((resolve, reject) => {
-  db.all('SELECT chave, valor FROM Configuracoes', [], (err, rows) => {
-    if (err) return reject(err);
-    const config = { ...db.CONFIG_PADRAO };
-    rows.forEach(({ chave, valor }) => {
-      try {
-        config[chave] = JSON.parse(valor);
-      } catch (e) {
-        console.error(`Configuração ${chave} inválida no banco:`, e.message);
-      }
-    });
-    resolve(config);
-  });
+// Cada usuário tem as próprias configurações, gravadas como "<chave>@<usuário>".
+// Enquanto o usuário não salvar as dele, vale a configuração geral ("<chave>") ou o padrão.
+const chaveDoUsuario = (chave, usuario) => `${chave}@${usuario}`;
+
+const lerConfiguracoes = (usuario) => new Promise((resolve, reject) => {
+  const chaves = CHAVES_PERMITIDAS.flatMap((c) => [c, chaveDoUsuario(c, usuario)]);
+  db.all(
+    `SELECT chave, valor FROM Configuracoes WHERE chave IN (${chaves.map(() => '?').join(',')})`,
+    chaves,
+    (err, rows) => {
+      if (err) return reject(err);
+      const valores = {};
+      rows.forEach(({ chave, valor }) => {
+        try {
+          valores[chave] = JSON.parse(valor);
+        } catch (e) {
+          console.error(`Configuração ${chave} inválida no banco:`, e.message);
+        }
+      });
+      const config = { ...db.CONFIG_PADRAO };
+      CHAVES_PERMITIDAS.forEach((c) => {
+        config[c] = valores[chaveDoUsuario(c, usuario)] ?? valores[c] ?? config[c];
+      });
+      resolve(config);
+    }
+  );
 });
 
 // GET /api/configuracoes -> { opcoes_lancamento: [...] }
 router.get('/', async (req, res) => {
   try {
-    res.json(await lerConfiguracoes());
+    res.json(await lerConfiguracoes(req.usuario));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -48,11 +61,11 @@ router.put('/:chave', (req, res) => {
   db.run(
     `INSERT INTO Configuracoes (chave, valor, atualizado_em) VALUES (?, ?, ?)
      ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em`,
-    [chave, JSON.stringify(valorFinal), new Date().toISOString()],
+    [chaveDoUsuario(chave, req.usuario), JSON.stringify(valorFinal), new Date().toISOString()],
     async (err) => {
       if (err) return res.status(500).json({ error: err.message });
       try {
-        res.json(await lerConfiguracoes());
+        res.json(await lerConfiguracoes(req.usuario));
       } catch (e) {
         res.status(500).json({ error: e.message });
       }

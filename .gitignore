@@ -21,3 +21,8 @@
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# variáveis de ambiente locais (contêm segredos)
+.env
+.env.*
+!.env.example

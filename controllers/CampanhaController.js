@@ -1,101 +1,79 @@
 const db = require('../config/database');
+const { verTodos } = require('../middleware/auth');
 
-// Função para listar todas as campanhas
+// Campos gravados pelo formulário de campanha
+const CAMPOS = [
+  'nome', 'custo_por_cliente', 'data_inicio', 'numero_clientes', 'numero_telefones',
+  'vendido_manual', 'vendido_ia', 'trocar_depois', 'confirmar', 'outros'
+];
+
+// Filtro de acesso por id: cada usuário só acessa as próprias campanhas; o administrador acessa todas
+const filtroPorId = (req) => (req.admin
+  ? { sql: 'id = ?', params: [req.params.id] }
+  : { sql: 'id = ? AND usuario = ?', params: [req.params.id, req.usuario] });
+
+// Lista as campanhas do usuário (o administrador vê todas com ?todos=1)
 const listarCampanhas = (req, res) => {
-  // Exemplo de consulta. Ajuste conforme a sua implementação.
-  const sql = 'SELECT * FROM Campanhas ORDER BY id';
-  db.all(sql, [], (err, rows) => {
+  const todos = verTodos(req);
+  const sql = `SELECT * FROM Campanhas ${todos ? '' : 'WHERE usuario = ?'} ORDER BY id`;
+  db.all(sql, todos ? [] : [req.usuario], (err, rows) => {
     if (err) return res.status(500).json({ error: err.message });
     res.json(rows);
   });
 };
 
-// Função para criar uma nova campanha
+// Cria uma campanha para o usuário logado
 const criarCampanha = (req, res) => {
-  // Definindo valores padrão para campos numéricos de status
-  const {
-    nome,
-    custo_por_cliente,
-    data_inicio,
-    numero_clientes,
-    numero_telefones,
-    vendido_manual = 0,
-    vendido_ia = 0,
-    trocar_depois = 0,
-    confirmar = 0,
-    outros = 0
-    // total_status = 0
-  } = req.body;
-  
-  // Certifique-se que sua tabela 'Campanhas' possua essas colunas
-  const sql = `INSERT INTO Campanhas 
-    (nome, custo_por_cliente, data_inicio, numero_clientes, numero_telefones, vendido_manual, vendido_ia, trocar_depois, confirmar, outros)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-  
-  const params = [
-    nome,
-    custo_por_cliente,
-    data_inicio,
-    numero_clientes,
-    numero_telefones,
-    vendido_manual,
-    vendido_ia,
-    trocar_depois,
-    confirmar,
-    outros
-    // total_status
-  ];
-  
-  db.run(sql, params, function(err) {
+  const padrao = { vendido_manual: 0, vendido_ia: 0, trocar_depois: 0, confirmar: 0, outros: 0 };
+  const dados = { ...padrao };
+  CAMPOS.forEach((c) => {
+    if (req.body?.[c] !== undefined) dados[c] = req.body[c];
+  });
+
+  const colunas = [...CAMPOS, 'usuario'];
+  const sql = `INSERT INTO Campanhas (${colunas.join(', ')}) VALUES (${colunas.map(() => '?').join(', ')})`;
+  db.run(sql, [...CAMPOS.map((c) => dados[c] ?? null), req.usuario], function (err) {
     if (err) {
-      console.error("Erro ao criar campanha:", err);
+      console.error('Erro ao criar campanha:', err);
       return res.status(500).json({ error: err.message });
     }
     res.json({ id: this.lastID });
   });
 };
 
-// Função para buscar uma campanha por ID
+// Busca uma campanha pelo id
 const buscarCampanhaPorId = (req, res) => {
-  const { id } = req.params;
-  const sql = 'SELECT * FROM Campanhas WHERE id = ?';
-  db.get(sql, [id], (err, row) => {
+  const filtro = filtroPorId(req);
+  db.get(`SELECT * FROM Campanhas WHERE ${filtro.sql}`, filtro.params, (err, row) => {
     if (err) return res.status(500).json({ error: err.message });
+    if (!row) return res.status(404).json({ error: 'Campanha não encontrada.' });
     res.json(row);
   });
 };
 
 // Atualiza uma campanha
 const atualizarCampanha = (req, res) => {
-  const { id } = req.params;
-  const { nome, custo_por_cliente, data_inicio, numero_clientes, numero_telefones, vendido_manual, vendido_ia, trocar_depois, confirmar, outros } = req.body;
-  const sql = `
-    UPDATE Campanhas 
-    SET nome = ?, custo_por_cliente = ?, data_inicio = ?, numero_clientes = ?, numero_telefones = ?, 
-        vendido_manual = ?, vendido_ia = ?, trocar_depois = ?, confirmar = ?, outros = ?
-    WHERE id = ?`;
-  const params = [nome, custo_por_cliente, data_inicio, numero_clientes, numero_telefones, vendido_manual, vendido_ia, trocar_depois, confirmar, outros, id];
-  db.run(sql, params, function(err) {
+  const filtro = filtroPorId(req);
+  const sql = `UPDATE Campanhas SET ${CAMPOS.map((c) => `${c} = ?`).join(', ')} WHERE ${filtro.sql}`;
+  db.run(sql, [...CAMPOS.map((c) => req.body?.[c] ?? null), ...filtro.params], function (err) {
     if (err) return res.status(500).json({ error: err.message });
-    res.json({ updatedID: id });
+    if (this.changes === 0) return res.status(404).json({ error: 'Campanha não encontrada.' });
+    res.json({ updatedID: req.params.id });
   });
 };
 
 // Apaga uma campanha
 const apagarCampanha = (req, res) => {
-  const { id } = req.params;
-  console.log("Tentando apagar campanha com id:", id);
-  const sql = 'DELETE FROM Campanhas WHERE id = ?';
-  db.run(sql, [id], function(err) {
+  const filtro = filtroPorId(req);
+  db.run(`DELETE FROM Campanhas WHERE ${filtro.sql}`, filtro.params, function (err) {
     if (err) {
-      console.error("Erro ao deletar campanha:", err);
+      console.error('Erro ao apagar campanha:', err);
       return res.status(500).json({ error: err.message });
     }
-    if (this.changes === 0) { 
-      // Nenhuma linha foi afetada, ou seja, a campanha não foi encontrada.
+    if (this.changes === 0) {
       return res.status(404).json({ error: 'Campanha não encontrada ou já apagada' });
     }
-    res.json({ deletedID: id });
+    res.json({ deletedID: req.params.id });
   });
 };
 

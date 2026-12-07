@@ -1,42 +1,68 @@
+const fs = require('fs');
+const path = require('path');
+
+// Em desenvolvimento, lê as variáveis do arquivo .env (em produção elas vêm do ambiente)
+const arquivoEnv = path.join(__dirname, '.env');
+if (fs.existsSync(arquivoEnv)) process.loadEnvFile(arquivoEnv);
+
 const express = require('express');
-const bodyParser = require('body-parser');
 const cors = require('cors');
-const app = express();
+const helmet = require('helmet');
+const { carregarConfigAuth } = require('./config/auth');
+const { exigirLogin } = require('./middleware/auth');
+
 const PORT = process.env.PORT || 5008;
 
-// Configurações iniciais
-app.use(bodyParser.json());
+// Sem usuário e senha configurados a API não sobe, para nunca ficar aberta por engano
+const configAuth = carregarConfigAuth();
+if (configAuth.erros) {
+  console.error('[auth] Login não configurado:');
+  configAuth.erros.forEach((e) => console.error(`  - ${e}`));
+  console.error('Veja o README (seção "Login") para configurar.');
+  process.exit(1);
+}
 
-// Configuração de CORS
-const corsOptions = {
-  origin: process.env.NODE_ENV === 'production'
-    ? 'https://databot.rd1.app'
-    : 'http://localhost:3008', // frontend local (npm start)
-  optionsSuccessStatus: 200,
-};
+// Registros antigos, sem dono, ficam com o administrador (primeiro usuário)
+require('./config/database').atribuirDonoPadrao(configAuth.admin);
 
-// app.use(cors(corsOptions));
+const app = express();
 
-app.use(cors()); // Permite todas as origens temporariamente
+// A API roda atrás do proxy do Easypanel: usa o IP real do cliente no limite de tentativas de login
+app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
+app.disable('x-powered-by');
+app.use(helmet());
 
-// ... (após as configurações iniciais)
-const campanhasRouter = require('./routes/campanhas');
-app.use('/api/campanhas', campanhasRouter);
+// Somente os endereços do frontend podem chamar a API pelo navegador
+const origens = (process.env.CORS_ORIGIN || 'https://databot.rd1.app,http://localhost:3008')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+app.use(cors({ origin: origens, optionsSuccessStatus: 200 }));
 
-// Rotas para vendas
-const vendasRouter = require('./routes/vendas');
-app.use('/api/vendas', vendasRouter);
+app.use(express.json({ limit: '200kb' }));
 
-// Rotas de configurações da aplicação
-const configuracoesRouter = require('./routes/configuracoes');
-app.use('/api/configuracoes', configuracoesRouter);
-
-// Rota de teste
+// Rotas abertas
 app.get('/', (req, res) => {
   res.send('API do DataBot está funcionando! 🚀');
 });
+app.use('/api/auth', require('./routes/auth')(configAuth));
 
-// Iniciar servidor
+// Daqui para baixo, tudo exige login
+app.use('/api', exigirLogin(configAuth));
+app.use('/api/campanhas', require('./routes/campanhas'));
+app.use('/api/vendas', require('./routes/vendas'));
+app.use('/api/configuracoes', require('./routes/configuracoes'));
+
+// Erros não tratados (ex.: JSON inválido no corpo) sem expor detalhes internos
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  const status = err.status || err.statusCode || 500;
+  if (status >= 500) console.error(err);
+  res.status(status).json({ error: status >= 500 ? 'Erro interno do servidor.' : 'Requisição inválida.' });
+});
+
 app.listen(PORT, () => {
   console.log(`Servidor rodando em http://localhost:${PORT}`);
+  const nomes = configAuth.usuarios.map((u) => u.nome).join(', ');
+  console.log(`[auth] Usuários: ${nomes} (administrador: ${configAuth.admin}). Origens permitidas: ${origens.join(', ')}`);
 });

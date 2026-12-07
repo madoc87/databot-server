@@ -89,7 +89,13 @@ db.serialize(() => {
   adicionarColuna('Vendas', 'sem_email', 'INTEGER DEFAULT 0');
   adicionarColuna('Vendas', 'criado_em', 'TEXT');
 
+  // Dono de cada registro (cada usuário vê só o que cadastrou)
+  adicionarColuna('Vendas', 'usuario', 'TEXT');
+  adicionarColuna('Campanhas', 'usuario', 'TEXT');
+
   db.run('CREATE INDEX IF NOT EXISTS idx_vendas_data ON Vendas (data_venda)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_vendas_usuario_data ON Vendas (usuario, data_venda)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_campanhas_usuario ON Campanhas (usuario)');
 
   db.run(`CREATE TABLE IF NOT EXISTS Configuracoes (
     chave TEXT PRIMARY KEY,
@@ -108,5 +114,17 @@ db.serialize(() => {
 });
 
 db.CONFIG_PADRAO = CONFIG_PADRAO;
+
+// Registros sem dono (criados antes do login por usuário) passam a ser do administrador.
+db.atribuirDonoPadrao = (usuario) => {
+  db.serialize(() => {
+    ['Vendas', 'Campanhas'].forEach((tabela) => {
+      db.run(`UPDATE ${tabela} SET usuario = ? WHERE usuario IS NULL OR usuario = ''`, [usuario], function (err) {
+        if (err) console.error(`Erro ao definir o dono dos registros de ${tabela}:`, err.message);
+        else if (this.changes) console.log(`[auth] ${this.changes} registro(s) de ${tabela} atribuídos a "${usuario}".`);
+      });
+    });
+  });
+};
 
 module.exports = db;
